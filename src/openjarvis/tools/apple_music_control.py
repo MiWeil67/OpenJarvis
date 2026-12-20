@@ -22,17 +22,19 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 _TIMEOUT_SECONDS = 15
 
 # Separator for multi-field replies; a tab cannot appear in what we print.
+# Note: AppleScript reserves short words such as ``st`` (as in "1st"), so the
+# scripts below use spelled-out variable names.
 _SEP = "\t"
 
 _STATUS_SCRIPT = """
 on run argv
     if application "Music" is not running then return "not_running"
     tell application "Music"
-        set st to (player state as string)
-        set v to (sound volume as string)
-        if st is "stopped" then return st & tab & "" & tab & "" & tab & v
-        set t to current track
-        return st & tab & (name of t) & tab & (artist of t) & tab & v
+        set pstate to (player state as string)
+        set vol to (sound volume as string)
+        if pstate is "stopped" then return pstate & tab & "" & tab & "" & tab & vol
+        set trk to current track
+        return pstate & tab & (name of trk) & tab & (artist of trk) & tab & vol
     end tell
 end run
 """
