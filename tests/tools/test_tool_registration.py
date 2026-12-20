@@ -86,6 +86,8 @@ EXPECTED_TOOLS = {
     # apple_calendar.py
     "calendar_upcoming",
     "calendar_search",
+    # apple_music_control.py
+    "apple_music_control",
     # knowledge_search.py
     "knowledge_search",
     # browser.py
