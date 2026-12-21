@@ -70,6 +70,55 @@ on run argv
 end run
 """
 
+_LIST_OUTPUTS_SCRIPT = """
+on run argv
+    tell application "Music"
+        set lines_ to {}
+        repeat with dev in AirPlay devices
+            set end of lines_ to (name of dev) & tab & (kind of dev as string) ¬
+                & tab & (available of dev as string) & tab & (selected of dev as string)
+        end repeat
+        set AppleScript's text item delimiters to linefeed
+        return lines_ as string
+    end tell
+end run
+"""
+
+# Each argv item names one output; several items mean multi-room playback.
+# Matching is case-insensitive (AppleScript's default): an exact name wins,
+# otherwise the first name containing the text.
+_SET_OUTPUT_SCRIPT = """
+on run argv
+    tell application "Music"
+        set chosen to {}
+        set missing to {}
+        repeat with wantedItem in argv
+            set wanted to wantedItem as string
+            set hits to (every AirPlay device whose name is wanted)
+            if (count of hits) is 0 then
+                set hits to (every AirPlay device whose name contains wanted)
+            end if
+            if (count of hits) is 0 then
+                set end of missing to wanted
+            else
+                set end of chosen to item 1 of hits
+            end if
+        end repeat
+        set AppleScript's text item delimiters to tab
+        if (count of missing) > 0 then return "not_found" & tab & (missing as string)
+        set current AirPlay devices to chosen
+        set chosenNames to {}
+        repeat with dev in chosen
+            set end of chosenNames to (name of dev)
+        end repeat
+        return "ok" & tab & (chosenNames as string)
+    end tell
+end run
+"""
+
+# Actions that start sound: an optional ``output`` is applied first.
+_PLAYBACK_ACTIONS = ("play", "toggle", "playlist")
+
 _ACTIONS = (
     "status",
     "play",
@@ -79,6 +128,8 @@ _ACTIONS = (
     "previous",
     "playlist",
     "volume",
+    "outputs",
+    "set_output",
 )
 
 
@@ -110,7 +161,10 @@ class AppleMusicControlTool(BaseTool):
             description=(
                 "Control Apple Music on this Mac: report what is playing, "
                 "play, pause, toggle, skip to the next or previous track, "
-                "start a playlist by name, or set the Music app volume (0-100)."
+                "start a playlist by name, set the Music app volume (0-100), "
+                "list the AirPlay outputs (HomePods, Apple TV, this Mac) or "
+                "choose where the music plays. Pass 'output' with play, "
+                "toggle or playlist to pick the speakers in the same call."
             ),
             parameters={
                 "type": "object",
@@ -132,6 +186,16 @@ class AppleMusicControlTool(BaseTool):
                         "minimum": 0,
                         "maximum": 100,
                         "description": "Music app volume, for action 'volume'.",
+                    },
+                    "output": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": (
+                            "Speaker name(s) to play on, e.g. ['Salon'] or "
+                            "['Salon', 'Cuisine'] for several rooms. Required "
+                            "for 'set_output'; optional with play, toggle and "
+                            "playlist. Use action 'outputs' to see the names."
+                        ),
                     },
                 },
                 "required": ["action"],
@@ -165,6 +229,14 @@ class AppleMusicControlTool(BaseTool):
             )
 
         try:
+            if action == "outputs":
+                return self._list_outputs()
+            if action == "set_output" or (
+                action in _PLAYBACK_ACTIONS and params.get("output")
+            ):
+                switched = self._set_output(params.get("output"))
+                if action == "set_output" or not switched.success:
+                    return switched
             if action == "status":
                 return self._status()
             if action in _SIMPLE_SCRIPTS:
@@ -199,6 +271,49 @@ class AppleMusicControlTool(BaseTool):
             return self._fail(f"No Apple Music playlist matches '{name}'.")
         played = out.split(_SEP, 1)[1] if _SEP in out else name
         return self._ok(f"Playing playlist '{played}'.", playlist=played)
+
+    def _list_outputs(self) -> ToolResult:
+        out = _run_osascript(_LIST_OUTPUTS_SCRIPT)
+        outputs = []
+        for line in out.splitlines():
+            parts = (line.split(_SEP) + ["", "", "", ""])[:4]
+            if not parts[0]:
+                continue
+            outputs.append(
+                {
+                    "name": parts[0],
+                    "kind": parts[1],
+                    "available": parts[2] == "true",
+                    "selected": parts[3] == "true",
+                }
+            )
+        if not outputs:
+            return self._ok("No AirPlay outputs found.", outputs=[])
+        lines = [
+            f"- {o['name']} ({o['kind']})"
+            + (" [playing here]" if o["selected"] else "")
+            + ("" if o["available"] else " [unavailable]")
+            for o in outputs
+        ]
+        return self._ok("Apple Music outputs:\n" + "\n".join(lines), outputs=outputs)
+
+    def _set_output(self, raw: Any) -> ToolResult:
+        if isinstance(raw, str):
+            raw = [raw]
+        names = [str(n).strip() for n in (raw or []) if str(n).strip()]
+        if not names:
+            return self._fail("At least one output name is required.")
+        out = _run_osascript(_SET_OUTPUT_SCRIPT, names)
+        if out.startswith("not_found"):
+            missing = out.split(_SEP)[1:] or names
+            return self._fail(
+                f"No AirPlay output matches: {', '.join(missing)}. "
+                "Use action 'outputs' to list them."
+            )
+        chosen = out.split(_SEP)[1:] or names
+        return self._ok(
+            f"Apple Music now plays on: {', '.join(chosen)}.", outputs=chosen
+        )
 
     def _volume(self, raw: Any) -> ToolResult:
         try:

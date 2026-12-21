@@ -133,3 +133,81 @@ def test_timeout_reported(on_mac):
         result = AppleMusicControlTool().execute(action="next")
     assert result.success is False
     assert "in time" in result.content
+
+
+# --- AirPlay outputs -------------------------------------------------------
+
+_OUTPUTS = (
+    "MacBook Air\tcomputer\ttrue\tfalse\n"
+    "Cuisine\tHomePod\ttrue\ttrue\n"
+    "Salon\tHomePod\ttrue\tfalse"
+)
+
+
+def test_list_outputs(on_mac):
+    with patch.object(amc.subprocess, "run", return_value=_proc(_OUTPUTS)):
+        result = AppleMusicControlTool().execute(action="outputs")
+    assert result.success is True
+    names = [o["name"] for o in result.metadata["outputs"]]
+    assert names == ["MacBook Air", "Cuisine", "Salon"]
+    assert result.metadata["outputs"][1]["selected"] is True
+    assert "Cuisine (HomePod) [playing here]" in result.content
+
+
+def test_set_output_several_rooms(on_mac):
+    with patch.object(
+        amc.subprocess, "run", return_value=_proc("ok\tSalon\tCuisine")
+    ) as run:
+        result = AppleMusicControlTool().execute(
+            action="set_output", output=["salon", "cuisine"]
+        )
+    assert result.success is True
+    assert result.metadata["outputs"] == ["Salon", "Cuisine"]
+    cmd = run.call_args.args[0]
+    assert cmd[-2:] == ["salon", "cuisine"]  # names travel as argv
+
+
+def test_set_output_accepts_plain_string(on_mac):
+    with patch.object(amc.subprocess, "run", return_value=_proc("ok\tSalon")) as run:
+        result = AppleMusicControlTool().execute(action="set_output", output="Salon")
+    assert result.success is True
+    assert run.call_args.args[0][-1] == "Salon"
+
+
+def test_set_output_unknown(on_mac):
+    with patch.object(amc.subprocess, "run", return_value=_proc("not_found\tChambre")):
+        result = AppleMusicControlTool().execute(
+            action="set_output", output=["Chambre"]
+        )
+    assert result.success is False
+    assert "Chambre" in result.content
+
+
+def test_set_output_requires_name(on_mac):
+    with patch.object(amc.subprocess, "run") as run:
+        result = AppleMusicControlTool().execute(action="set_output")
+    assert result.success is False
+    run.assert_not_called()
+
+
+def test_playlist_with_output_switches_first(on_mac):
+    replies = [_proc("ok\tSalon"), _proc("ok\tchillax")]
+    with patch.object(amc.subprocess, "run", side_effect=replies) as run:
+        result = AppleMusicControlTool().execute(
+            action="playlist", playlist="chillax", output=["Salon"]
+        )
+    assert result.success is True
+    first, second = (c.args[0] for c in run.call_args_list)
+    assert first[-1] == "Salon"
+    assert second[-1] == "chillax"
+
+
+def test_playlist_not_started_when_output_unknown(on_mac):
+    with patch.object(
+        amc.subprocess, "run", return_value=_proc("not_found\tChambre")
+    ) as run:
+        result = AppleMusicControlTool().execute(
+            action="playlist", playlist="chillax", output=["Chambre"]
+        )
+    assert result.success is False
+    assert run.call_count == 1  # never reached the play step
