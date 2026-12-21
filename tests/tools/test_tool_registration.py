@@ -88,6 +88,8 @@ EXPECTED_TOOLS = {
     "calendar_search",
     # apple_music_control.py
     "apple_music_control",
+    # homey_control.py
+    "homey_control",
     # knowledge_search.py
     "knowledge_search",
     # browser.py

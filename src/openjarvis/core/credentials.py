@@ -40,6 +40,7 @@ TOOL_CREDENTIALS: dict[str, list[str]] = {
         "FIRECRAWL_API_KEY",
     ],
     "get_weather": ["OPENWEATHERMAP_API_KEY"],
+    "homey_control": ["HOMEY_ADDRESS", "HOMEY_API_KEY", "HOMEY_ALLOWED_FLOWS"],
     "fx_macro_data": ["FXMACRODATA_API_KEY"],
     "image_generate": ["OPENAI_API_KEY"],
     "slack": ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"],
@@ -91,6 +92,9 @@ OPTIONAL_TOOL_CREDENTIALS: dict[str, frozenset[str]] = {
     # Recent USD releases, the USD calendar and every catalogue are keyless;
     # the key unlocks other currencies, full history and FX rates.
     "fx_macro_data": frozenset({"FXMACRODATA_API_KEY"}),
+    # Without an allow-list the tool still controls lights and moods; it only
+    # refuses to start Flows.
+    "homey_control": frozenset({"HOMEY_ALLOWED_FLOWS"}),
 }
 
 

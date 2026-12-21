@@ -47,6 +47,7 @@ _BUILTIN_TOOL_MODULES = (
     "knowledge_sql",
     "apple_calendar",
     "apple_music_control",
+    "homey_control",
     "knowledge_search",
     "browser",
     "browser_axtree",
