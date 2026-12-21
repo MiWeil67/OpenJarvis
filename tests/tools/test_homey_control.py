@@ -34,6 +34,19 @@ DEVICES = {
     "l3": _light("Entrée 1", "entree", on=False, dim=0.5),
     "l4": _light("Lampe vinyle", "bureau_rdc", on=False, dim=None),
     "l5": _light("Bureau Claire", "bureau_up", on=False, dim=0.4),
+    "plug": {
+        "name": "Lampe bambou plug",
+        "class": "socket",
+        "virtualClass": "light",
+        "zone": "salon",
+        "capabilitiesObj": {"onoff": {"value": True}},
+    },
+    "socket": {
+        "name": "Prise frigo",
+        "class": "socket",
+        "zone": "salon",
+        "capabilitiesObj": {"onoff": {"value": True}},
+    },
     "lock": {
         "name": "entrée ",
         "class": "lock",
@@ -171,7 +184,7 @@ def test_list_lights_only_lights(creds, fake):
 def test_list_lights_in_zone(creds, fake):
     result = _tool(fake).execute(action="list_lights", zone="salon")
     names = {d["name"] for d in result.metadata["lights"]}
-    assert names == {"Lampe bambou", "Bibliothèque"}
+    assert names == {"Lampe bambou", "Bibliothèque", "Lampe bambou plug"}
     assert "Bibliothèque (Maison > Rez-de-chaussée > Salon): on 80%" in result.content
 
 
@@ -191,7 +204,7 @@ def test_turn_on_whole_room(creds, fake):
     result = _tool(fake).execute(action="on", zone="Salon")
     assert result.success is True
     touched = {path.split("/")[5] for _, path, _ in fake.writes()}
-    assert touched == {"l1", "l2"}
+    assert touched == {"l1", "l2", "plug"}  # never the plain socket
 
 
 def test_parent_zone_includes_sub_rooms(creds, fake):
@@ -321,3 +334,9 @@ def test_no_allow_list_means_no_flow(monkeypatch, fake):
     assert result.success is False
     assert "HOMEY_ALLOWED_FLOWS" in result.content
     assert fake.calls == []
+
+
+def test_plain_socket_is_not_a_light(creds, fake):
+    result = _tool(fake).execute(action="off", device="Prise frigo")
+    assert result.success is False
+    assert fake.writes() == []

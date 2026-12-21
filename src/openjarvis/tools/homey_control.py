@@ -7,7 +7,8 @@ web app. Nothing goes through the Athom cloud.
 Deliberately narrow, so that a small local model can use it and cannot do
 harm with it:
 
-* device control is limited to **lights** (``onoff`` and ``dim``); locks,
+* device control is limited to **lights** (``onoff`` and ``dim``), including
+  plugs that Homey declares as lights; locks,
   cameras, alarms and everything else are never written;
 * moods (light scenes) can be listed and activated;
 * Flows can run anything, so only the Flows named in ``HOMEY_ALLOWED_FLOWS``
@@ -228,7 +229,9 @@ class HomeyControlTool(BaseTool):
         lights = []
         for did, dev in devices.items():
             caps = dev.get("capabilitiesObj") or {}
-            if dev.get("class") != "light" or "onoff" not in caps:
+            # A smart plug declared as a light (``virtualClass``) counts too.
+            is_light = "light" in (dev.get("class"), dev.get("virtualClass"))
+            if not is_light or "onoff" not in caps:
                 continue
             zone = zones.get(dev.get("zone") or "", {})
             dim = (caps.get("dim") or {}).get("value")
