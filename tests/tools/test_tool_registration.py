@@ -90,6 +90,8 @@ EXPECTED_TOOLS = {
     "apple_music_control",
     # homey_control.py
     "homey_control",
+    # apple_reminders.py
+    "apple_reminders",
     # knowledge_search.py
     "knowledge_search",
     # browser.py

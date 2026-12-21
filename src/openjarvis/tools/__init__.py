@@ -48,6 +48,7 @@ _BUILTIN_TOOL_MODULES = (
     "apple_calendar",
     "apple_music_control",
     "homey_control",
+    "apple_reminders",
     "knowledge_search",
     "browser",
     "browser_axtree",
