@@ -396,6 +396,13 @@ class AppleRemindersTool(BaseTool):
             raise _RemindersError(f"Reminders helper error: {code}")
 
     def _when(self, params: Dict[str, Any]) -> Optional[datetime]:
+        if params.get("in_minutes") not in (None, "") and params.get("due") not in (
+            None,
+            "",
+        ):
+            # Small models sometimes send both; guessing would ring at the
+            # wrong time.
+            raise _RemindersError("Give either 'due' or 'in_minutes', not both.")
         if params.get("in_minutes") not in (None, ""):
             try:
                 minutes = int(params["in_minutes"])

@@ -84,6 +84,16 @@ def test_create_at_time_passes_numbers_not_text(mac, run):
     assert "Rappels" in result.content
 
 
+def test_create_refuses_two_times(mac, run):
+    calls, _ = run
+    result = AppleRemindersTool().execute(
+        action="create", title="Poubelle", due="2026-12-22T08:00", in_minutes=60
+    )
+    assert result.success is False
+    assert "not both" in result.content
+    assert calls == []
+
+
 def test_create_in_minutes(mac, run):
     calls, replies = run
     replies.append(_proc({"ok": True, "list": "Rappels"}))
