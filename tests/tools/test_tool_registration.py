@@ -92,6 +92,8 @@ EXPECTED_TOOLS = {
     "homey_control",
     # apple_reminders.py
     "apple_reminders",
+    # mail_inbox.py
+    "mail_inbox",
     # knowledge_search.py
     "knowledge_search",
     # browser.py

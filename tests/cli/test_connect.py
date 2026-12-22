@@ -108,3 +108,31 @@ def test_connect_disconnect() -> None:
 
     assert result.exit_code == 0
     mock_instance.disconnect.assert_called_once()
+
+
+def test_connect_imap_prompts_hidden_and_hides_server_text() -> None:
+    from imaplib import IMAP4
+    from unittest.mock import patch
+
+    from click.testing import CliRunner
+
+    from openjarvis.cli.connect_cmd import connect
+    from openjarvis.connectors.imap import IMAPConnector
+    from openjarvis.core.registry import ConnectorRegistry
+
+    if not ConnectorRegistry.contains("imap"):  # conftest clears registries
+        ConnectorRegistry.register_value("imap", IMAPConnector)
+
+    with (
+        patch.object(IMAPConnector, "is_connected", return_value=False),
+        patch.object(IMAPConnector, "connect_with_credentials") as login,
+    ):
+        ok = CliRunner().invoke(connect, ["imap"], input="moi@icloud.com\ns3cret\n")
+        login.assert_called_once_with("moi@icloud.com", "s3cret")
+        assert ok.exit_code == 0
+        assert "s3cret" not in ok.output
+
+        login.side_effect = IMAP4.error("rejected s3cret")
+        bad = CliRunner().invoke(connect, ["imap"], input="moi@icloud.com\ns3cret\n")
+        assert bad.exit_code == 1
+        assert "s3cret" not in bad.output

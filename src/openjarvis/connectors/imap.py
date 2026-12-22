@@ -29,6 +29,7 @@ _PROVIDER_HOSTS = {
     "live.com": "outlook.office365.com",
     "icloud.com": "imap.mail.me.com",
     "me.com": "imap.mail.me.com",
+    "mac.com": "imap.mail.me.com",
     "yahoo.com": "imap.mail.yahoo.com",
     "fastmail.com": "imap.fastmail.com",
     "aol.com": "imap.aol.com",

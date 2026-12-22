@@ -54,6 +54,40 @@ def _disconnect_source(registry: object, source: str) -> None:
         console.print(f"[red]Failed to disconnect {source}: {exc}[/red]")
 
 
+def _connect_mailbox(console: Console, source: str, connector_cls: type) -> None:
+    """Prompt for an address and app password, check them, then save them."""
+    from imaplib import IMAP4
+
+    instance = connector_cls()
+    if instance.is_connected():
+        console.print(
+            f"[green]{source} is already connected.[/green] "
+            f"Use 'jarvis connect --disconnect {source}' to change account."
+        )
+        return
+
+    console.print(
+        "Use an [bold]app-specific password[/bold], not your main password. "
+        "iCloud: account.apple.com > Sign-In and Security."
+    )
+    address = click.prompt("Email address")
+    password = click.prompt("App-specific password (hidden)", hide_input=True)
+    try:
+        instance.connect_with_credentials(address, password)
+    except IMAP4.error:
+        # Server text can echo the login: never print it.
+        console.print(
+            "[red]The mail server refused this address and password.[/red] "
+            "Nothing was saved. For iCloud, use your main iCloud Mail address, "
+            "not an alias."
+        )
+        raise click.exceptions.Exit(1) from None
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]Could not reach the mail server: {exc}[/red]")
+        raise click.exceptions.Exit(1) from None
+    console.print(f"[green]{source} connected (inbox opened read-only).[/green]")
+
+
 def _connect_source(registry: object, source: str, path: str = "") -> None:
     """Route connector setup by auth_type."""
     console = Console()
@@ -70,7 +104,15 @@ def _connect_source(registry: object, source: str, path: str = "") -> None:
     connector_cls = registry.get(source)  # type: ignore[attr-defined]
     auth_type = getattr(connector_cls, "auth_type", "")
 
-    if auth_type == "filesystem":
+    from openjarvis.connectors.gmail_imap import GmailIMAPConnector
+
+    if isinstance(connector_cls, type) and issubclass(
+        connector_cls, GmailIMAPConnector
+    ):
+        # IMAP connectors reuse the "oauth" label but log in with a password.
+        _connect_mailbox(console, source, connector_cls)
+
+    elif auth_type == "filesystem":
         # Filesystem connectors (e.g. Obsidian) need a path
         if not path:
             console.print(
