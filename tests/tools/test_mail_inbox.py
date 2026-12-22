@@ -50,6 +50,18 @@ class FakeImap:
         if command == "SEARCH":
             return "OK", [b"9 10" if "UNSEEN" in args else b"8 9 10"]
         assert command == "FETCH"
+        if args[1].startswith("(UID "):  # header batch
+            out = []
+            for n, uid in enumerate(args[0].split(",")):
+                raw = MAILS[uid.encode()].split(b"\r\n\r\n")[0] + b"\r\n\r\n"
+                mark = b"UID " + uid.encode()
+                # Alternate the two orders servers use.
+                out += (
+                    [(b"1 (" + mark + b" BODY[] {9}", raw), b")"]
+                    if n % 2
+                    else [(b"1 (BODY[] {9}", raw), b" " + mark + b")"]
+                )
+            return "OK", out
         raw = MAILS.get(args[0].encode())
         return "OK", [(b"1 (BODY[] {9}", raw), b")"] if raw else [None]
 
@@ -118,7 +130,7 @@ def test_never_uses_a_command_that_changes_mail(box):
     for command, args in imap.commands:
         assert command in {"SEARCH", "FETCH"}
         if command == "FETCH":
-            assert args[1].startswith("(BODY.PEEK[")
+            assert "BODY.PEEK[" in args[1] and "BODY[" not in args[1]
 
 
 def test_not_connected(box):
@@ -133,3 +145,20 @@ def test_login_failure_does_not_leak_server_text(box):
     result = tool.execute(action="recent")
     assert result.success is False
     assert "s3cret" not in result.content
+
+
+def test_old_person_is_not_hidden_by_fresh_newsletters(box, monkeypatch):
+    news = MAILS[b"10"]
+    many = {str(n).encode(): news for n in range(100, 160)}
+    many[b"50"] = MAILS[b"8"]
+    many[b"49"] = _mail(b"EDF <noreply@edf.fr>", b"Facture", b"84 euros")
+    many[b"48"] = _mail(b"Marie <m@x.fr>", b"Coucou", b"Tu viens ?")
+    monkeypatch.setitem(FakeImap.uid.__globals__, "MAILS", many)
+    imap, _, tool = box
+    fake = imap.uid
+    imap.uid = lambda c, *a: ("OK", [b" ".join(many)]) if c == "SEARCH" else fake(c, *a)
+    result = tool.execute(action="unread", count=1)
+    assert [m["id"] for m in result.metadata["messages"]] == ["50"]
+    assert "2 person, 1 automatic, 60 newsletter" in result.content
+    also = result.content.split("Also unread:")[1]
+    assert "Marie" in also and "Facture" in also and "Promo" not in also

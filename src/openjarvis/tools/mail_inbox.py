@@ -30,7 +30,9 @@ _ACTIONS = ("recent", "unread", "search", "read")
 
 _DEFAULT_COUNT = 10
 _MAX_COUNT = 20
-_SEARCH_WINDOW = 200  # newest messages whose headers a search looks at
+_SCAN_WINDOW = 200  # newest messages whose headers are looked at
+_HEADER_BATCH = 50
+_MAX_OTHERS = 15  # unread messages listed by subject only, after the main ones
 _FETCH_BYTES = 60_000  # per message: enough for the text, not attachments
 _EXCERPT_CHARS = 200
 _READ_CHARS = 4000
@@ -43,6 +45,11 @@ _AUTOMATED_SENDER = re.compile(
     r"^(no-?reply|do-?not-?reply|ne-?pas-?repondre|notifications?|newsletter|"
     r"mailer-daemon|bounce)",
     re.IGNORECASE,
+)
+_KINDS = ("person", "automatic", "newsletter")  # display order
+_HEADER_SECTION = (
+    "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT LIST-UNSUBSCRIBE LIST-ID PRECEDENCE "
+    "AUTO-SUBMITTED)]"
 )
 # IMAP dates use English month names whatever the system locale is.
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -97,15 +104,19 @@ def _date(msg: EmailMessage) -> str:
         return "unknown date"
 
 
-def _is_bulk(msg: EmailMessage) -> bool:
-    """Newsletters and automatic senders, as opposed to a person writing."""
-    if msg.get("List-Unsubscribe") or msg.get("List-Id"):
-        return True
-    if _norm(_header(msg, "Precedence")) in {"bulk", "list", "junk"}:
-        return True
+def _kind(msg: EmailMessage) -> str:
+    """``person``, ``automatic`` (invoices, alerts...) or ``newsletter``."""
+    if (
+        msg.get("List-Unsubscribe")
+        or msg.get("List-Id")
+        or _norm(_header(msg, "Precedence")) in {"bulk", "list", "junk"}
+    ):
+        return "newsletter"
     if _norm(_header(msg, "Auto-Submitted")) not in {"", "no"}:
-        return True
-    return bool(_AUTOMATED_SENDER.match(parseaddr(_header(msg, "From"))[1]))
+        return "automatic"
+    if _AUTOMATED_SENDER.match(parseaddr(_header(msg, "From"))[1]):
+        return "automatic"
+    return "person"
 
 
 def _uids(imap: IMAP4, *criteria: str) -> List[bytes]:
@@ -131,11 +142,38 @@ def _fetch_message(imap: IMAP4, uid: bytes) -> Optional[EmailMessage]:
     return _fetch(imap, uid, f"BODY.PEEK[]<0.{_FETCH_BYTES}>")
 
 
+def _fetch_headers(imap: IMAP4, uids: List[bytes]) -> Dict[bytes, EmailMessage]:
+    """Sender, subject and list headers of many messages, in few round trips."""
+    out: Dict[bytes, EmailMessage] = {}
+    for start in range(0, len(uids), _HEADER_BATCH):
+        batch = uids[start : start + _HEADER_BATCH]
+        status, data = imap.uid(
+            "FETCH", b",".join(batch).decode(), f"(UID {_HEADER_SECTION})"
+        )
+        if status != "OK":
+            raise _MailError("The mail server refused to list the messages.")
+        data = data or []
+        for i, item in enumerate(data):
+            if not (isinstance(item, tuple) and len(item) > 1):
+                continue
+            # The server may put UID before the headers or after them.
+            tail = data[i + 1] if i + 1 < len(data) else b""
+            found = re.search(rb"UID (\d+)", item[0]) or (
+                re.search(rb"UID (\d+)", tail) if isinstance(tail, bytes) else None
+            )
+            if found:
+                out[found.group(1)] = email.message_from_bytes(
+                    item[1], policy=policy.default
+                )
+    return out
+
+
 @ToolRegistry.register(_TOOL_NAME)
 class MailInboxTool(BaseTool):
     """List, search and read inbox messages; never changes the mailbox."""
 
     tool_id = _TOOL_NAME
+    is_local = False  # strangers' text: have the executor scan it for injections
 
     def __init__(self, connector: Any = None) -> None:
         self._connector = connector
@@ -252,10 +290,39 @@ class MailInboxTool(BaseTool):
             ]
         found = _uids(imap, *criteria)
         total = len(found)
+        others: List[bytes] = []
+        headers: Dict[bytes, EmailMessage] = {}
+        summary = ""
+        if action != "recent":
+            scanned = found[:_SCAN_WINDOW]
+            headers = _fetch_headers(imap, scanned)
+            found = [uid for uid in scanned if uid in headers]
         if action == "search":
-            found = self._matching(imap, found[:_SEARCH_WINDOW], query, count)
+            # Filtered here: IMAP servers disagree on accents.
+            found = [
+                uid
+                for uid in found
+                if all(
+                    word
+                    in _norm(
+                        f"{_header(headers[uid], 'From')} "
+                        f"{_header(headers[uid], 'Subject')}"
+                    )
+                    for word in query
+                )
+            ]
             total = len(found)
-        unread = set(found) if action == "unread" else set(_uids(imap, "UNSEEN"))
+        elif action == "unread":
+            # Choose after looking at all of them: ten fresh newsletters must
+            # not hide yesterday's message from a person.
+            kinds = {uid: _kind(headers[uid]) for uid in found}
+            found.sort(key=lambda uid: _KINDS.index(kinds[uid]))
+            others = [u for u in found[count:] if kinds[u] != "newsletter"]
+            tally = [f"{list(kinds.values()).count(k)} {k}" for k in _KINDS]
+            summary = f" Newest {len(kinds)} by kind: {', '.join(tally)}."
+        unread = (
+            set(found[:count]) if action == "unread" else set(_uids(imap, "UNSEEN"))
+        )
 
         items: List[Dict[str, Any]] = []
         for uid in found[:count]:
@@ -269,11 +336,11 @@ class MailInboxTool(BaseTool):
                     "subject": _header(msg, "Subject") or "(no subject)",
                     "date": _date(msg),
                     "unread": uid in unread,
-                    "automatic": _is_bulk(msg),
+                    "kind": _kind(msg),
                     "excerpt": " ".join(_body_text(msg).split())[:_EXCERPT_CHARS],
                 }
             )
-        if found and not items:
+        if total and not items:
             raise _MailError("The mail server returned no readable message.")
         if not items:
             return ToolResult(
@@ -282,39 +349,30 @@ class MailInboxTool(BaseTool):
                 success=True,
                 metadata={"messages": [], "total": 0},
             )
-        items.sort(key=lambda i: i["automatic"])  # stable: newest first in each group
-        lines = [f"{len(items)} of {total} message(s). {_WARNING}"]
+        items.sort(key=lambda i: _KINDS.index(i["kind"]))  # stable: newest first
+        lines = [f"{len(items)} of {total} message(s).{summary} {_WARNING}"]
         for i in items:
-            tags = ("automatic" if i["automatic"] else "person") + (
-                ", unread" if i["unread"] else ""
-            )
+            tags = i["kind"] + (", unread" if i["unread"] else "")
             lines.append(
                 f"- id {i['id']} [{tags}] {i['date']} | From: {i['from']} | "
                 f"Subject: {i['subject']}\n  {i['excerpt']}"
             )
+        if others:
+            lines.append("Also unread:")
+            lines += [
+                f"- id {uid.decode()} [{kinds[uid]}] From: "
+                f"{_header(headers[uid], 'From')} | "
+                f"Subject: {_header(headers[uid], 'Subject')}"
+                for uid in others[:_MAX_OTHERS]
+            ]
+            if len(others) > _MAX_OTHERS:
+                lines.append(f"... and {len(others) - _MAX_OTHERS} more.")
         return ToolResult(
             tool_name=self.tool_id,
             content="\n".join(lines),
             success=True,
             metadata={"messages": items, "total": total},
         )
-
-    @staticmethod
-    def _matching(
-        imap: IMAP4, uids: List[bytes], query: List[str], count: int
-    ) -> List[bytes]:
-        """Filter on sender and subject here: IMAP servers disagree on accents."""
-        hits = []
-        for uid in uids:
-            msg = _fetch(imap, uid, "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)]")
-            if msg is None:
-                continue
-            haystack = _norm(f"{_header(msg, 'From')} {_header(msg, 'Subject')}")
-            if all(word in haystack for word in query):
-                hits.append(uid)
-                if len(hits) >= count:
-                    break
-        return hits
 
     def _read(self, imap: IMAP4, uid: bytes) -> ToolResult:
         msg = _fetch_message(imap, uid)
