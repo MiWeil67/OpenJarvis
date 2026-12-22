@@ -1,0 +1,68 @@
+/* The Jarvis screen keeps its own night palette in both app themes. */
+.jarvis {
+  --j-ink: #e4f6f7;
+  --j-muted: #9dbfc4;
+  --j-ice: #9fe6ee;
+  --j-line: #1d434c;
+  --j-panel: #0d262d;
+  container-type: inline-size;
+  height: 100%;
+  overflow-y: auto;
+  background: #07171c;
+  color: var(--j-ink);
+  font-family: 'Saira Variable', 'Geist Variable', sans-serif;
+  font-size: 16px;
+  line-height: 1.45;
+}
+.jarvis-inner {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px clamp(16px, 3cqw, 40px) 16px;
+}
+.jarvis-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding-right: 64px; }
+.jarvis-top.shifted { padding-left: 44px; }
+.jarvis-top h1 { margin: 0 auto 0 0; font-size: 28px; font-weight: 500; line-height: 1.1; }
+.jarvis-clock { font-size: 28px; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.jarvis-mid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+.jarvis-core { order: -1; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.jarvis-core > button { display: block; width: min(100%, 44vh, 480px); min-width: 220px; border-radius: 50%; cursor: pointer; }
+.jarvis-core > button:disabled { cursor: default; }
+.jarvis-orb { display: block; width: 100%; aspect-ratio: 1 / 1; }
+.jarvis-state { font-size: 17px; font-weight: 500; }
+.jarvis-caption {
+  max-width: 560px; min-height: 62px; max-height: 26vh; overflow-y: auto;
+  font-size: 22px; line-height: 1.4; white-space: pre-line; overflow-wrap: anywhere;
+}
+.jarvis-caption.long { font-size: 17px; text-align: left; }
+.jarvis-panel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 500; }
+.jarvis-row { display: flex; justify-content: space-between; gap: 14px; padding: 11px 0; border-top: 1px solid var(--j-line); }
+.jarvis-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.jarvis-row > :last-child:not(:first-child) { flex: none; }
+.jarvis-muted { color: var(--j-muted); }
+.jarvis-bottom { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.jarvis-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.jarvis-btn {
+  min-height: 44px; padding: 6px 18px; border: 1px solid #3b7480; border-radius: 22px;
+  background: var(--j-panel); color: var(--j-ink); cursor: pointer; transition: background 0.2s;
+}
+.jarvis-btn:hover:not(:disabled) { background: #17414b; }
+.jarvis-btn:disabled { opacity: 0.5; cursor: default; }
+.jarvis-btn.stop { border-color: #ffb35c; color: #ffb35c; }
+.jarvis-form { display: flex; gap: 10px; width: min(100%, 560px); }
+.jarvis-form input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 0 18px; border: 1px solid #2d5862; border-radius: 22px;
+  background: transparent; color: var(--j-ink); font-size: 16px;
+}
+.jarvis-form input::placeholder { color: var(--j-muted); }
+.jarvis :is(button, input):focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+@container (min-width: 480px) {
+  .jarvis-mid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .jarvis-core { grid-column: 1 / -1; }
+}
+@container (min-width: 860px) {
+  .jarvis-mid { grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr) minmax(0, 1fr); gap: 32px; align-items: center; }
+  .jarvis-core { grid-column: auto; order: 0; }
+}

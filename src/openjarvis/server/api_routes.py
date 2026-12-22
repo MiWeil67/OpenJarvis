@@ -1311,8 +1311,10 @@ def include_all_routes(app) -> None:
     from openjarvis.server.approval_routes import (
         router as approval_router,  # noqa: PLC0415
     )
+    from openjarvis.server.home_routes import router as home_router  # noqa: PLC0415
 
     app.include_router(approval_router)
+    app.include_router(home_router)
     app.include_router(agents_router)
     app.include_router(memory_router)
     app.include_router(traces_router)

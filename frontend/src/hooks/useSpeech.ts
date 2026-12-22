@@ -18,6 +18,20 @@ export function useSpeech() {
       .catch(() => setAvailable(false));
   }, []);
 
+  // Leaving the page must release the microphone.
+  useEffect(
+    () => () => {
+      const recorder = mediaRecorderRef.current;
+      if (recorder?.state === 'recording') {
+        recorder.onstop = null;
+        recorder.stop();
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    },
+    [],
+  );
+
   const startRecording = useCallback(async (): Promise<void> => {
     setError(null);
 
