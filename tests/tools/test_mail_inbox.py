@@ -72,6 +72,7 @@ def box():
     connector = MagicMock()
     connector.is_connected.return_value = True
     connector._open_imap.return_value = imap
+    connector._resolve_connection.return_value = ("", "", "imap.mail.me.com")
     return imap, connector, MailInboxTool(connector)
 
 
@@ -162,3 +163,44 @@ def test_old_person_is_not_hidden_by_fresh_newsletters(box, monkeypatch):
     assert "2 person, 1 automatic, 60 newsletter" in result.content
     also = result.content.split("Also unread:")[1]
     assert "Marie" in also and "Facture" in also and "Promo" not in also
+
+
+PASS = b"dmarc.icloud.com; dmarc=pass header.from="
+FAIL = b"dmarc.icloud.com; dmarc=fail header.from="
+
+
+@pytest.mark.parametrize(
+    ("sender", "verdicts", "trusted"),
+    [
+        (b"cic.fr", [PASS + b"cic.fr"], True),
+        (b"infos.cic.fr", [PASS + b"infos.cic.fr"], True),
+        (b"cic.fr", [], False),
+        (b"cic.fr", [FAIL + b"cic.fr"], False),
+        # A forged verdict travelling inside the message sits below the real one.
+        (b"cic.fr", [FAIL + b"cic.fr", PASS + b"cic.fr"], False),
+        (b"cic.fr", [b"evil.com; dmarc=pass header.from=cic.fr"], False),
+        (b"cic.fr", [PASS + b"evil.com"], False),
+        (b"fauxcic.fr", [PASS + b"fauxcic.fr"], False),
+        (b"cic.fr.evil.com", [PASS + b"cic.fr.evil.com"], False),
+    ],
+)
+def test_trusted_needs_listed_domain_and_icloud_verdict(
+    box, monkeypatch, sender, verdicts, trusted
+):
+    monkeypatch.setenv("MAIL_TRUSTED_DOMAINS", "cic.fr")
+    extra = b"".join(b"Authentication-Results: " + v + b"\r\n" for v in verdicts)
+    mail = _mail(b"CIC <avis@" + sender + b">", b"Avis", b"Bonjour", extra=extra)
+    monkeypatch.setitem(MAILS, b"8", mail)
+    messages = box[2].execute(action="recent").metadata["messages"]
+    assert next(m for m in messages if m["id"] == "8")["trusted"] is trusted
+
+
+def test_nobody_is_trusted_by_default_or_elsewhere(box, monkeypatch):
+    extra = b"Authentication-Results: " + PASS + b"cic.fr\r\n"
+    monkeypatch.setitem(MAILS, b"8", _mail(b"a@cic.fr", b"A", b"B", extra=extra))
+    monkeypatch.delenv("MAIL_TRUSTED_DOMAINS", raising=False)
+    assert "trusted sender" not in box[2].execute(action="recent").content
+    monkeypatch.setenv("MAIL_TRUSTED_DOMAINS", "cic.fr")
+    assert "trusted sender" in box[2].execute(action="recent").content
+    box[1]._resolve_connection.return_value = ("", "", "imap.other.com")
+    assert "trusted sender" not in box[2].execute(action="recent").content

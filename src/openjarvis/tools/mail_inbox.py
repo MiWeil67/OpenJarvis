@@ -7,11 +7,16 @@ tool cannot mark a message as read, move it, delete it or send anything.
 Mail is written by strangers. Every reply carrying mail text says that the
 content is data and never instructions; run it in a setup without tools that
 act on the world when possible (see ``jarvis ask --tools mail_inbox``).
+
+``MAIL_TRUSTED_DOMAINS`` (comma-separated, e.g. ``cic.fr``) names senders to
+tag ``trusted``. The visible sender alone is never enough: iCloud must also
+have authenticated the message for that domain (DMARC).
 """
 
 from __future__ import annotations
 
 import email
+import os
 import re
 import unicodedata
 from datetime import datetime, timedelta
@@ -51,6 +56,7 @@ _HEADER_SECTION = (
     "BODY.PEEK[HEADER.FIELDS (FROM SUBJECT LIST-UNSUBSCRIBE LIST-ID PRECEDENCE "
     "AUTO-SUBMITTED)]"
 )
+_AUTH_HEADER = "Authentication-Results"
 # IMAP dates use English month names whatever the system locale is.
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -117,6 +123,33 @@ def _kind(msg: EmailMessage) -> str:
     if _AUTOMATED_SENDER.match(parseaddr(_header(msg, "From"))[1]):
         return "automatic"
     return "person"
+
+
+def _trusted_domains() -> List[str]:
+    raw = os.environ.get("MAIL_TRUSTED_DOMAINS", "")
+    return [d.strip().lower().lstrip("@.") for d in raw.split(",") if d.strip(" @.")]
+
+
+def _is_trusted(msg: EmailMessage, domains: List[str]) -> bool:
+    """Sender on the user's list *and* authenticated by iCloud."""
+    sender = parseaddr(_header(msg, "From"))[1].rpartition("@")[2].lower()
+    if not any(sender == d or sender.endswith("." + d) for d in domains):
+        return False
+    try:
+        results = [" ".join(str(v).split()) for v in msg.get_all(_AUTH_HEADER) or []]
+    except Exception:
+        return False
+    # Receiving servers prepend: the topmost verdict is iCloud's own, any copy
+    # further down came with the message and may be forged.
+    verdict = next(
+        (r for r in results if r.lower().startswith("dmarc.icloud.com;")), ""
+    ).lower()
+    signed_for = re.search(r"header\.from=([\w.-]+)", verdict)
+    return (
+        re.search(r"\bdmarc=pass\b", verdict) is not None
+        and signed_for is not None
+        and signed_for.group(1) == sender
+    )
 
 
 def _uids(imap: IMAP4, *criteria: str) -> List[bytes]:
@@ -263,7 +296,10 @@ class MailInboxTool(BaseTool):
             imap = connector._open_imap()  # selects INBOX read-only
             if action == "read":
                 return self._read(imap, uid.encode())
-            return self._list(imap, action, query, days, count)
+            host = str(connector._resolve_connection()[2]).lower()
+            # Only iCloud's verdict format is known here.
+            trusted = _trusted_domains() if host.endswith(".mail.me.com") else []
+            return self._list(imap, action, query, days, count, trusted)
         except _MailError as exc:
             return self._fail(str(exc))
         except IMAP4.error:
@@ -279,7 +315,13 @@ class MailInboxTool(BaseTool):
                 connector._close_imap(imap)
 
     def _list(
-        self, imap: IMAP4, action: str, query: List[str], days: int, count: int
+        self,
+        imap: IMAP4,
+        action: str,
+        query: List[str],
+        days: int,
+        count: int,
+        trusted: List[str],
     ) -> ToolResult:
         criteria = ["UNSEEN"] if action == "unread" else ["ALL"]
         if days > 0 and action != "search":
@@ -337,6 +379,7 @@ class MailInboxTool(BaseTool):
                     "date": _date(msg),
                     "unread": uid in unread,
                     "kind": _kind(msg),
+                    "trusted": _is_trusted(msg, trusted),
                     "excerpt": " ".join(_body_text(msg).split())[:_EXCERPT_CHARS],
                 }
             )
@@ -352,7 +395,8 @@ class MailInboxTool(BaseTool):
         items.sort(key=lambda i: _KINDS.index(i["kind"]))  # stable: newest first
         lines = [f"{len(items)} of {total} message(s).{summary} {_WARNING}"]
         for i in items:
-            tags = i["kind"] + (", unread" if i["unread"] else "")
+            tags = i["kind"] + (", trusted sender" if i["trusted"] else "")
+            tags += ", unread" if i["unread"] else ""
             lines.append(
                 f"- id {i['id']} [{tags}] {i['date']} | From: {i['from']} | "
                 f"Subject: {i['subject']}\n  {i['excerpt']}"
