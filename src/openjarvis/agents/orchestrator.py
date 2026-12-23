@@ -16,8 +16,10 @@ import concurrent.futures
 import json
 import logging
 import re
+from contextvars import ContextVar
 from typing import Any, Callable, List, Optional
 
+from openjarvis.agents import home_orders
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
 from openjarvis.agents.cancellation import raise_if_cancelled
 from openjarvis.core.events import EventBus
@@ -27,6 +29,9 @@ from openjarvis.engine._stubs import InferenceEngine
 from openjarvis.tools._stubs import BaseTool
 
 logger = logging.getLogger(__name__)
+
+# Whether the current request can justify creating a reminder.
+_may_create_reminder: ContextVar[bool] = ContextVar("may_create_reminder", default=True)
 
 
 def _protocol_marker_view(text: str) -> str:
@@ -132,7 +137,47 @@ class OrchestratorAgent(ToolUsingAgent):
     ) -> AgentResult:
         if self._mode == "structured":
             return self._run_structured(input, context, **kwargs)
-        return self._run_function_calling(input, context, **kwargs)
+        order = home_orders.understand(input)
+        if order and (not order.tool or self._has_tool(order.tool)):
+            if self._has_tool(order.tool or home_orders.HOMEY):
+                return self._run_order(order, input)
+        # The previous request counts too: "Rappelle-moi le loyer." "Quand ?"
+        earlier = [
+            m.content
+            for m in (context.conversation.messages if context else [])
+            if m.role == Role.USER and isinstance(m.content, str)
+        ][-1:]
+        token = _may_create_reminder.set(
+            home_orders.wants_reminder(input)
+            or (
+                not home_orders.is_ticking(input)
+                and any(home_orders.wants_reminder(text) for text in earlier)
+            )
+        )
+        try:
+            return self._run_function_calling(input, context, **kwargs)
+        finally:
+            _may_create_reminder.reset(token)
+
+    def _has_tool(self, name: str) -> bool:
+        return any(tool.spec.name == name for tool in self._tools)
+
+    def _run_order(self, order: home_orders.Order, input: str) -> AgentResult:
+        """Run an order whose meaning is certain, without the model."""
+        self._emit_turn_start(input)
+        content, results = order.reply, []
+        for number, params in enumerate(order.attempts):
+            raise_if_cancelled()
+            call = ToolCall(
+                id=f"order_{number}", name=order.tool, arguments=json.dumps(params)
+            )
+            result = self._check_tool_allowed(call) or self._executor.execute(call)
+            results.append(result)
+            content = home_orders.answer(order, params, result)
+            if not home_orders.not_found(result):
+                break
+        self._emit_turn_end(turns=1, content_length=len(content))
+        return AgentResult(content=content, tool_results=results, turns=1)
 
     # ------------------------------------------------------------------
     # Governance hook
@@ -158,6 +203,14 @@ class OrchestratorAgent(ToolUsingAgent):
         decision object), invalid arguments, and hook failures deny execution
         so a governance integration cannot fail open.
         """
+        if tc.name == home_orders.REMINDERS and not _may_create_reminder.get():
+            if '"create"' in (tc.arguments or ""):
+                return ToolResult(
+                    tool_name=tc.name,
+                    content="Not created: the user did not ask for a new reminder.",
+                    success=False,
+                )
+
         if self._before_tool_call is None:
             return None
 

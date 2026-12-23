@@ -7,6 +7,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
+import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 
 function applyTheme() {
@@ -25,6 +26,10 @@ function applyTheme() {
 }
 
 applyTheme();
+
+// Reloads the page once a new version is installed; without this, the first
+// visit after an update still runs the old one.
+registerSW({ immediate: true });
 
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).
