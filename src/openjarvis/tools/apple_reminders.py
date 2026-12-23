@@ -18,6 +18,10 @@ process argument, never as code. macOS only; elsewhere the tool fails cleanly.
 
 Deliberately no delete: the worst a confused model can do is add a reminder
 or tick one off, both of which the user sees and can undo in the app.
+
+Lists named in ``APPLE_REMINDERS_IGNORED_LISTS`` (``credentials.toml`` section
+``apple_reminders``, or environment; comma-separated) do not exist for this
+tool: a shared shopping list, for example.
 """
 
 from __future__ import annotations
@@ -33,8 +37,9 @@ import unicodedata
 from datetime import datetime, time, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
+from openjarvis.core.credentials import get_tool_credential
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -206,6 +211,11 @@ def _closest_title(spoken: str, titles: List[str]) -> Optional[str]:
     if len(scored) > 1 and scored[0][0] - scored[1][0] < _MIN_LEAD:
         return None
     return scored[0][1]
+
+
+def _ignored_lists() -> Set[str]:
+    raw = get_tool_credential(_TOOL_NAME, "APPLE_REMINDERS_IGNORED_LISTS") or ""
+    return {plain for name in raw.split(",") if (plain := _plain(name))}
 
 
 class _RemindersError(Exception):
@@ -401,6 +411,8 @@ class AppleRemindersTool(BaseTool):
             )
         list_name = str(params.get("list") or "").strip()
         try:
+            if _plain(list_name) in _ignored_lists():
+                self._common_error({"error": "no_list"}, list_name)
             if action == "create":
                 return self._create(params, list_name)
             if action == "list":
@@ -481,17 +493,26 @@ class AppleRemindersTool(BaseTool):
             due=when.isoformat(timespec="minutes") if when else None,
         )
 
-    def _list(self, list_name: str) -> ToolResult:
+    def _open(self, list_name: str) -> List[Dict[str, Any]]:
+        """Open reminders, without those of the ignored lists."""
         reply = _call_helper(["list", list_name])
         if not reply.get("ok"):
             self._common_error(reply, list_name)
+        ignored = _ignored_lists()
+        return [
+            r
+            for r in reply.get("reminders") or []
+            if _plain(str(r.get("list", ""))) not in ignored
+        ]
+
+    def _list(self, list_name: str) -> ToolResult:
         items = [
             {
                 "title": str(r.get("title", "")).strip(),
                 "list": str(r.get("list", "")),
                 "due": _due_from_text(r.get("due")),
             }
-            for r in reply.get("reminders") or []
+            for r in self._open(list_name)
             if str(r.get("title", "")).strip()
         ]
         # Dated ones first, soonest first; undated after, in app order.
@@ -517,18 +538,35 @@ class AppleRemindersTool(BaseTool):
             ],
         )
 
+    def _several(self, title: str, lists: List[str]) -> ToolResult:
+        return self._fail(
+            f"Several open reminders are titled '{title}' ({', '.join(lists)}): "
+            "name the list too."
+        )
+
     def _complete(self, params: Dict[str, Any], list_name: str) -> ToolResult:
         title = str(params.get("title") or "").strip()
         if not title:
             return self._fail("Give the title of the reminder to tick off.")
-        reply = _call_helper(["complete", title, list_name])
+        if not list_name and _ignored_lists():
+            # Name the list, so that the same title in an ignored one is safe.
+            lists = {
+                str(r.get("list", ""))
+                for r in self._open("")
+                if _plain(str(r.get("title", ""))) == _plain(title)
+            }
+            if len(lists) > 1:
+                return self._several(title, sorted(lists))
+            if lists:
+                list_name = lists.pop()
+                reply = _call_helper(["complete", title, list_name])
+            else:
+                reply = {"error": "not_found"}
+        else:
+            reply = _call_helper(["complete", title, list_name])
         if reply.get("error") == "not_found":
-            listed = _call_helper(["list", list_name])
-            titles = [
-                text
-                for r in listed.get("reminders") or []
-                if (text := str(r.get("title", "")).strip())
-            ]
+            listed = self._open(list_name)
+            titles = [text for r in listed if (text := str(r.get("title", "")).strip())]
             match = _closest_title(title, titles)
             if match is None:
                 known = "; ".join(titles[:_MAX_SUGGESTED]) or "none"
@@ -536,13 +574,16 @@ class AppleRemindersTool(BaseTool):
                     f"No open reminder is titled '{title}'. Open reminders: {known}."
                 )
             title = match
+            homes = {
+                str(r.get("list", ""))
+                for r in listed
+                if str(r.get("title", "")).strip() == title
+            }
+            if len(homes) == 1:
+                list_name = homes.pop() or list_name
             reply = _call_helper(["complete", title, list_name])
         if reply.get("error") == "ambiguous":
-            lists = ", ".join(reply.get("lists") or [])
-            return self._fail(
-                f"Several open reminders are titled '{title}' ({lists}): "
-                "name the list too."
-            )
+            return self._several(title, reply.get("lists") or [])
         if not reply.get("ok"):
             self._common_error(reply, list_name)
         return self._ok(

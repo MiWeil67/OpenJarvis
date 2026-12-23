@@ -40,6 +40,7 @@ TOOL_CREDENTIALS: dict[str, list[str]] = {
         "FIRECRAWL_API_KEY",
     ],
     "get_weather": ["OPENWEATHERMAP_API_KEY"],
+    "apple_reminders": ["APPLE_REMINDERS_IGNORED_LISTS"],
     "homey_control": ["HOMEY_ADDRESS", "HOMEY_API_KEY", "HOMEY_ALLOWED_FLOWS"],
     "fx_macro_data": ["FXMACRODATA_API_KEY"],
     "image_generate": ["OPENAI_API_KEY"],
@@ -94,6 +95,7 @@ OPTIONAL_TOOL_CREDENTIALS: dict[str, frozenset[str]] = {
     "fx_macro_data": frozenset({"FXMACRODATA_API_KEY"}),
     # Without an allow-list the tool still controls lights and moods; it only
     # refuses to start Flows.
+    "apple_reminders": frozenset({"APPLE_REMINDERS_IGNORED_LISTS"}),
     "homey_control": frozenset({"HOMEY_ALLOWED_FLOWS"}),
 }
 

@@ -352,3 +352,58 @@ def test_helper_timeout(mac, monkeypatch):
     result = AppleRemindersTool().execute(action="list")
     assert result.success is False
     assert "in time" in result.content
+
+
+# --- ignored lists --------------------------------------------------------------
+
+
+@pytest.fixture
+def no_shopping(monkeypatch):
+    monkeypatch.setattr(ar, "_ignored_lists", lambda: {"courses"})
+
+
+MIXED = {
+    "ok": True,
+    "reminders": [
+        {"title": "Pain", "list": "Courses"},
+        {"title": "Loyer", "list": "Courses"},
+        {"title": "Loyer", "list": "Rappels"},
+        {"title": "Garage", "list": "Rappels"},
+    ],
+}
+
+
+def test_ignored_lists_come_from_the_settings(monkeypatch):
+    monkeypatch.setattr(ar, "get_tool_credential", lambda *_: "Courses, Épicerie ,")
+    assert ar._ignored_lists() == {"courses", "epicerie"}
+
+
+def test_an_ignored_list_is_not_read_out(mac, run, no_shopping):
+    run[1].append(_proc(MIXED))
+    result = AppleRemindersTool().execute(action="list")
+    assert [r["title"] for r in result.metadata["reminders"]] == ["Loyer", "Garage"]
+
+
+@pytest.mark.parametrize("said", ["loyer", "loyers"])
+def test_the_twin_in_an_ignored_list_is_left_alone(mac, run, no_shopping, said):
+    calls, replies = run
+    replies += [_proc(MIXED)] * (1 if said == "loyer" else 2)
+    replies.append(_proc({"ok": True, "list": "Rappels"}))
+    assert AppleRemindersTool().execute(action="complete", title=said).success
+    assert calls[-1][1] == "complete" and calls[-1][3] == "Rappels"
+    assert sum(c[1] == "complete" for c in calls) == 1
+
+
+def test_an_ignored_reminder_cannot_be_ticked(mac, run, no_shopping):
+    calls, replies = run
+    replies += [_proc(MIXED)] * 2
+    result = AppleRemindersTool().execute(action="complete", title="Pain")
+    assert not result.success and "Pain;" not in result.content
+    assert all(c[1] == "list" for c in calls)
+
+
+@pytest.mark.parametrize("action", ["create", "list", "complete"])
+def test_an_ignored_list_does_not_exist(mac, run, no_shopping, action):
+    result = AppleRemindersTool().execute(action=action, title="Pain", list="COURSES")
+    assert not result.success and "no Reminders list" in result.content
+    assert run[0] == []
