@@ -14,6 +14,7 @@ from openjarvis.server import voice_routes  # noqa: E402
 from openjarvis.speech.wake_word import ListenEvent  # noqa: E402
 
 URL = "/v1/speech/wake"
+HINTS = "Jarvis, éteins, allume, mets, coche"
 
 
 class FakeListener:
@@ -63,7 +64,7 @@ def test_order_is_transcribed_without_the_name(app):
         ]
     args, kwargs = app.state.speech_backend.transcribe.call_args
     assert args[0].startswith(b"RIFF")
-    assert kwargs == {"format": "wav", "language": "fr", "hotwords": "Jarvis"}
+    assert kwargs == {"format": "wav", "language": "fr", "hotwords": HINTS}
     assert app.state.seen["threshold"] == 0.3
 
 
@@ -117,3 +118,30 @@ def test_oversized_message_closes(app):
         ws.send_bytes(b"\0" * 64_001)
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
+
+
+HOME = {
+    "reminders": {"data": {"available": True, "items": [{"title": "Pôle emploi"}]}},
+    "lights": {"data": {"available": True, "rooms": [{"name": "Salon"}]}},
+}
+
+
+def test_home_names_are_hinted_to_local_recognition_only():
+    state = SimpleNamespace(home_cache=HOME)
+    local = SimpleNamespace(backend_id="faster-whisper")
+    cloud = SimpleNamespace(backend_id="openai")
+    assert voice_routes._hints(state, local, "fr") == f"{HINTS}, Pôle emploi, Salon"
+    assert voice_routes._hints(state, cloud, "fr") == HINTS
+    assert voice_routes._hints(SimpleNamespace(), local, "") == "Jarvis"
+
+
+def test_hints_stay_short_and_survive_an_unavailable_section():
+    items = [{"title": "x" * 300}, {"title": "Court"}]
+    state = SimpleNamespace(
+        home_cache={
+            "reminders": {"data": {"items": items}},
+            "lights": {"data": {"available": False, "reason": "off"}},
+        }
+    )
+    local = SimpleNamespace(backend_id="faster-whisper")
+    assert voice_routes._hints(state, local, "fr") == f"{HINTS}, Court"

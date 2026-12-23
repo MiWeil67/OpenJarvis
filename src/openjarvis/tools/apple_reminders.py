@@ -29,7 +29,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime, time, timedelta
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -42,6 +44,10 @@ _RUN_TIMEOUT_SECONDS = 20
 _COMPILE_TIMEOUT_SECONDS = 240
 _DEFAULT_HOUR = 9  # a date without a time rings at 09:00
 _MAX_LISTED = 50
+_MAX_SUGGESTED = 10
+_MIN_FUZZY_LETTERS = 4
+_MIN_SIMILARITY = 0.7
+_MIN_LEAD = 0.15
 
 _ACTIONS = ("create", "list", "complete")
 
@@ -173,6 +179,35 @@ default:
 """  # noqa: E501 -- Swift source, kept byte-identical to the compiled helper
 
 
+def _plain(text: str) -> str:
+    """Letters and digits only, without accents: 'Pôle emploi' -> 'poleemploi'."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(c for c in decomposed if c.isalnum())
+
+
+def _closest_title(spoken: str, titles: List[str]) -> Optional[str]:
+    """Return the title that was clearly meant, or None when unsure.
+
+    A dictated title arrives misspelt ("géré Paul emploi"), so spelling is
+    compared without spaces or accents. Two similar titles count as unsure.
+    """
+    wanted = _plain(spoken)
+    if len(wanted) < _MIN_FUZZY_LETTERS:
+        return None
+    scored = sorted(
+        (
+            (SequenceMatcher(None, wanted, _plain(title)).ratio(), title)
+            for title in set(titles)
+        ),
+        reverse=True,
+    )
+    if not scored or scored[0][0] < _MIN_SIMILARITY:
+        return None
+    if len(scored) > 1 and scored[0][0] - scored[1][0] < _MIN_LEAD:
+        return None
+    return scored[0][1]
+
+
 class _RemindersError(Exception):
     """A user-facing failure."""
 
@@ -287,7 +322,7 @@ class AppleRemindersTool(BaseTool):
                 "Watch). 'create' adds a reminder that rings at a given time: "
                 "give 'due' as local ISO time (e.g. 2026-12-22T10:30) or "
                 "'in_minutes' for 'in 20 minutes'. 'list' shows open reminders; "
-                "'complete' ticks one off by its exact title. Every answer "
+                "'complete' ticks one off by its title. Every answer "
                 "includes the current local time: use it to turn 'tomorrow' "
                 f"into a date. Current local time: {_fmt(_now())}."
             ),
@@ -485,12 +520,23 @@ class AppleRemindersTool(BaseTool):
     def _complete(self, params: Dict[str, Any], list_name: str) -> ToolResult:
         title = str(params.get("title") or "").strip()
         if not title:
-            return self._fail("Give the exact title of the reminder to tick off.")
+            return self._fail("Give the title of the reminder to tick off.")
         reply = _call_helper(["complete", title, list_name])
         if reply.get("error") == "not_found":
-            return self._fail(
-                f"No open reminder is titled '{title}'. Use 'list' to see them."
-            )
+            listed = _call_helper(["list", list_name])
+            titles = [
+                text
+                for r in listed.get("reminders") or []
+                if (text := str(r.get("title", "")).strip())
+            ]
+            match = _closest_title(title, titles)
+            if match is None:
+                known = "; ".join(titles[:_MAX_SUGGESTED]) or "none"
+                return self._fail(
+                    f"No open reminder is titled '{title}'. Open reminders: {known}."
+                )
+            title = match
+            reply = _call_helper(["complete", title, list_name])
         if reply.get("error") == "ambiguous":
             lists = ", ".join(reply.get("lists") or [])
             return self._fail(

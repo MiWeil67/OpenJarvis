@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useAppStore, generateId } from '../lib/store';
 import { streamChat, streamResearch } from '../lib/sse';
 import { fetchSavings } from '../lib/api';
+import { promptMessages, STOPPED_REPLY, type HistoryWindow } from '../lib/prompt-history';
 import { serializeToolCallArguments } from '../lib/tool-call';
 import {
   audioFromCompletionChunk,
@@ -64,7 +65,7 @@ export function useSendMessage() {
     prevModelRef.current = selectedModel;
   }, [selectedModel, isStreaming, stop]);
 
-  const send = useCallback(async (text: string): Promise<SentReply | null> => {
+  const send = useCallback(async (text: string, history?: HistoryWindow): Promise<SentReply | null> => {
     const content = text.trim();
     if (!content || useAppStore.getState().streamState.isStreaming) return null;
     if (!selectedModel) {
@@ -87,7 +88,7 @@ export function useSendMessage() {
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
-    const apiMessages = currentMessages.map((m) => ({
+    const apiMessages = promptMessages(currentMessages, history).map((m) => ({
       role: m.role,
       content: m.content,
     }));
@@ -351,7 +352,7 @@ export function useSendMessage() {
       completed = false;
       if (err.name === 'AbortError') {
         // User cancelled or model switch — keep whatever was accumulated
-        if (!accumulatedContent) accumulatedContent = '(Generation stopped)';
+        if (!accumulatedContent) accumulatedContent = STOPPED_REPLY;
       } else {
         const errMsg = err?.message || String(err);
         accumulatedContent =

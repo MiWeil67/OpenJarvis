@@ -232,12 +232,59 @@ def test_complete(mac, run):
     assert calls[0][1:] == ["complete", "Impôt", ""]
 
 
+OPEN = ["Gérer Pôle emploi", "Appeler le garage", "Acheter du pain"]
+
+
+def _open(titles):
+    return _proc({"ok": True, "reminders": [{"title": t} for t in titles]})
+
+
+@pytest.mark.parametrize(
+    "heard",
+    [
+        "géré polo à l'emploi",
+        "gérer pol en ploie",
+        "géré Paul emploi",
+        "GERER POLE EMPLOI",
+    ],
+)
+def test_complete_accepts_a_misheard_title(mac, run, heard):
+    calls, replies = run
+    replies += [
+        _proc({"ok": False, "error": "not_found"}),
+        _open(OPEN),
+        _proc({"ok": True, "list": "Rappels"}),
+    ]
+    result = AppleRemindersTool().execute(action="complete", title=heard)
+    assert result.success is True
+    assert "Gérer Pôle emploi" in result.content
+    assert calls[-1][1:] == ["complete", "Gérer Pôle emploi", ""]
+
+
+@pytest.mark.parametrize(
+    ("heard", "titles"),
+    [
+        ("retard", OPEN),
+        ("rappel", OPEN),
+        ("pin", ["Pain"]),
+        ("appeler le garage", ["Appeler le garage Nord", "Appeler le garage Sud"]),
+    ],
+)
+def test_complete_does_not_guess(mac, run, heard, titles):
+    calls, replies = run
+    replies += [_proc({"ok": False, "error": "not_found"}), _open(titles)]
+    result = AppleRemindersTool().execute(action="complete", title=heard)
+    assert result.success is False
+    assert titles[0] in result.content
+    assert len(calls) == 2
+
+
 def test_complete_not_found(mac, run):
     _, replies = run
-    replies.append(_proc({"ok": False, "error": "not_found"}))
+    replies += [_proc({"ok": False, "error": "not_found"}), _open([])]
     result = AppleRemindersTool().execute(action="complete", title="Rien")
     assert result.success is False
-    assert "list" in result.content
+    assert "none" in result.content
 
 
 def test_complete_ambiguous(mac, run):

@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from openjarvis.agents.cancellation import cancel_event
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.server.model_capabilities import is_embed_only_model
@@ -807,6 +808,9 @@ async def _handle_agent_stream(
         )
         yield f"data: {first_chunk.model_dump_json()}\n\n"
 
+        # The run happens in a thread, which outlives a client that leaves.
+        cancelled = threading.Event()
+        cancel_event.set(cancelled)
         try:
             response = await asyncio.to_thread(
                 _handle_agent,
@@ -817,6 +821,9 @@ async def _handle_agent_stream(
                 trace_store=trace_store,
                 bus=bus,
             )
+        except asyncio.CancelledError:
+            cancelled.set()  # no more actions for an answer nobody awaits
+            raise
         except Exception as exc:
             logging.getLogger("openjarvis.server").error(
                 "Agent stream error: %s",

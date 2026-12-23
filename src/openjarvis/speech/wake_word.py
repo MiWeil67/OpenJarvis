@@ -29,7 +29,7 @@ DEFAULT_THRESHOLD = 0.2
 
 # How Whisper tends to spell the wake word at the start of an order.
 _WAKE_TEXT = re.compile(
-    r"^\W*(?:(?:hey|hé|eh|et|ey|hei|eille|ok)\W+)?(?:d?j|ch|g)h?[ae]rv[iey]\w*\W*",
+    r"^\W*(?:(?:hey|hé|eh|et|ey|hei|eille|ok)\W+)?(?:de\W+)?(?:d?j|ch|g)['’]?h?[ae]rv[iey]\w*\W*",
     re.IGNORECASE,
 )
 

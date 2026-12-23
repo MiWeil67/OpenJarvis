@@ -88,6 +88,8 @@ def test_manual_listen_and_finish(listener):
         ("Hey Jarvis, éteins le bureau.", "Éteins le bureau."),
         ("Et Jarvi éteint le bureau", "Éteint le bureau"),
         ("Hé Djarvis ! quelle heure ?", "Quelle heure ?"),
+        ("J'arvis, tu peux cocher ?", "Tu peux cocher ?"),
+        ("Et de Jarvis, coche ça", "Coche ça"),
         ("Jarvis.", ""),
         ("J'arrive dans le salon", "J'arrive dans le salon"),
         ("Éteins le bureau", "Éteins le bureau"),

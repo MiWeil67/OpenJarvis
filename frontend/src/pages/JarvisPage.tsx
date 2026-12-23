@@ -13,6 +13,8 @@ import { useTtsStore } from '../lib/tts';
 
 const REFRESH_MS = 60_000;
 const MAX_ROOMS = 5;
+// Enough for "and the kitchen?". Older orders only confuse a small local model.
+const RECENT = { exchanges: 2, withinMs: 5 * 60_000 };
 const PHRASES = ['Quelle est ma journée ?', 'Quelles lumières sont allumées ?', 'Mets la musique en pause'];
 const LABELS: Record<JarvisMode, string> = {
   idle: 'En veille',
@@ -174,7 +176,7 @@ export function JarvisPage() {
     useTtsStore.getState().stop();
     setAsked(text.trim());
     setAnswer('');
-    const reply = await send(text);
+    const reply = await send(text, RECENT);
     if (mine !== turn.current) return;
     if (!reply) {
       setAsked('');

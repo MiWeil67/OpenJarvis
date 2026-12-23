@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 voice_router = APIRouter(tags=["speech"])
 
 _MAX_MESSAGE_BYTES = 64_000  # two seconds; the page sends 80 ms at a time
+_MAX_HINT_CHARS = 200
+# Without a hint, the small Whisper model hears "éteins" as "est un".
+_FRENCH_VERBS = ["éteins", "allume", "mets", "coche"]
 _models: Optional[wake_word.WakeWordModels] = None
 _models_lock = threading.Lock()
 
@@ -60,10 +63,33 @@ def _wav(pcm: bytes) -> bytes:
     return buffer.getvalue()
 
 
-def _transcribe(backend: Any, pcm: bytes, language: str) -> str:
-    extra = (
-        {"hotwords": "Jarvis"} if getattr(backend, "supports_hotwords", False) else {}
-    )
+def _hints(state: Any, backend: Any, language: str) -> str:
+    """Words to expect: names Whisper would otherwise spell by ear.
+
+    Room and reminder names come from what the Jarvis screen last read, and
+    are only given to local recognition: they must not leave this machine.
+    """
+    words = ["Jarvis"]
+    if language.lower().startswith("fr"):
+        words += _FRENCH_VERBS
+    if getattr(backend, "backend_id", "") == "faster-whisper":
+        sections = getattr(state, "home_cache", {})
+        for name, key, field in (
+            ("reminders", "items", "title"),
+            ("lights", "rooms", "name"),
+        ):
+            data = sections.get(name, {}).get("data") or {}
+            words += [str(item[field]) for item in data.get(key, [])]
+    hints = ""
+    for word in words:
+        longer = f"{hints}, {word}" if hints else word
+        if len(longer) <= _MAX_HINT_CHARS:
+            hints = longer
+    return hints
+
+
+def _transcribe(backend: Any, pcm: bytes, language: str, hints: str) -> str:
+    extra = {"hotwords": hints} if getattr(backend, "supports_hotwords", False) else {}
     result = backend.transcribe(
         _wav(pcm), format="wav", language=language or None, **extra
     )
@@ -79,7 +105,10 @@ async def _send_events(
             continue
         await websocket.send_json({"type": "captured"})
         try:
-            text = await asyncio.to_thread(_transcribe, backend, event.audio, language)
+            hints = _hints(websocket.app.state, backend, language)
+            text = await asyncio.to_thread(
+                _transcribe, backend, event.audio, language, hints
+            )
         except Exception:
             logger.exception("Voice order transcription failed")
             await websocket.send_json(

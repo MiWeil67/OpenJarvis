@@ -19,6 +19,7 @@ import re
 from typing import Any, Callable, List, Optional
 
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
+from openjarvis.agents.cancellation import raise_if_cancelled
 from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
@@ -210,6 +211,7 @@ class OrchestratorAgent(ToolUsingAgent):
         turns = 0
 
         for _turn in range(self._max_turns):
+            raise_if_cancelled()
             turns += 1
 
             if self._loop_guard:
@@ -231,6 +233,7 @@ class OrchestratorAgent(ToolUsingAgent):
 
             # TOOL -> execute
             if parsed["tool"]:
+                raise_if_cancelled()
                 messages.append(Message(role=Role.ASSISTANT, content=content))
 
                 tool_call = ToolCall(
@@ -436,6 +439,7 @@ class OrchestratorAgent(ToolUsingAgent):
         total_completion_tokens = 0
 
         for _turn in range(self._max_turns):
+            raise_if_cancelled()
             turns += 1
 
             if self._loop_guard:
@@ -491,6 +495,8 @@ class OrchestratorAgent(ToolUsingAgent):
                 )
             )
 
+            raise_if_cancelled()  # generating may have taken a while
+
             # Execute each tool (with loop guard check) and append results
             if self._parallel_tools and len(tool_calls) > 1:
                 # Governance callbacks often wrap stateful policy engines and
@@ -545,6 +551,7 @@ class OrchestratorAgent(ToolUsingAgent):
             else:
                 # Sequential execution
                 for tc in tool_calls:
+                    raise_if_cancelled()
                     # Governance hook check before execution
                     denial = self._check_tool_allowed(tc)
                     if denial is not None:
