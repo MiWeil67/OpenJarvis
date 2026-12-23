@@ -1636,6 +1636,9 @@ class SpeechConfig:
     tts_backend: str = "kokoro"  # "kokoro", "openai_tts", "cartesia", "elevenlabs"
     voice_id: str = "bm_george"
     voice_speed: float = 1.0
+    # "Hey Jarvis" confidence (0-1) that wakes the web page. Raise it if it
+    # wakes for nothing, lower it if it misses you.
+    wake_threshold: float = 0.2
 
 
 @dataclass(slots=True)

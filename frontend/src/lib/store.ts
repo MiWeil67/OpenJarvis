@@ -108,6 +108,8 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  /** The Jarvis page keeps the microphone open and waits for "Hey Jarvis". */
+  wakeWordEnabled: boolean;
   // IANA time zone for dates in answers; '' = this device's zone.
   timeZone: string;
 }
@@ -125,6 +127,7 @@ function loadSettings(): Settings {
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
+    wakeWordEnabled: false,
     timeZone: '',
   };
   try {

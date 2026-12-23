@@ -5,6 +5,7 @@ import '../components/Jarvis/jarvis.css';
 import { JarvisOrb } from '../components/Jarvis/JarvisOrb';
 import { useSendMessage } from '../hooks/useSendMessage';
 import { useSpeech } from '../hooks/useSpeech';
+import { useWakeWord } from '../hooks/useWakeWord';
 import { fetchHomeSection, HOME_SECTIONS, type HomeSnapshot } from '../lib/home-api';
 import { dueLabel, jarvisMode, visibleReply, type JarvisMode } from '../lib/jarvis';
 import { useAppStore } from '../lib/store';
@@ -167,15 +168,6 @@ export function JarvisPage() {
     if (voiceError) toast.error(voiceError, { duration: 8000 });
   }, [voiceError]);
 
-  const streamed = visibleReply(stream.content);
-  const mode = jarvisMode({
-    speech: speech.state,
-    streaming: stream.isStreaming,
-    replyText: streamed,
-    voice,
-    voiceOn,
-  });
-
   const ask = useCallback(async (text: string) => {
     if (!text.trim()) return;
     const mine = ++turn.current;
@@ -199,16 +191,58 @@ export function JarvisPage() {
     void tts.speak(reply.id, spoken);
   }, [send, refresh]);
 
+  const streamed = visibleReply(stream.content);
+  const wake = useWakeWord({
+    enabled: settings.wakeWordEnabled && speech.available,
+    // Deaf while it works or talks, or it would answer its own voice.
+    paused: stream.isStreaming || voice !== 'idle' || speech.state !== 'idle',
+    onWake: () => {
+      turn.current += 1;
+      setAsked('');
+      setAnswer('');
+    },
+    onCommand: (text) => void ask(text),
+    onSilence: () => setAnswer('Je n’ai rien entendu.'),
+    onError: (reason, fatal) => {
+      toast.error(reason, { duration: 8000 });
+      if (fatal) updateSettings({ wakeWordEnabled: false });
+    },
+  });
+  const hearing = speech.state !== 'idle' ? speech.state
+    : wake.phase === 'listening' ? 'recording'
+    : wake.phase === 'transcribing' ? 'transcribing'
+    : 'idle';
+  const mode = jarvisMode({
+    speech: hearing,
+    streaming: stream.isStreaming,
+    replyText: streamed,
+    voice,
+    voiceOn,
+  });
+
   const interrupt = useCallback(() => {
     turn.current += 1;
     useTtsStore.getState().stop();
     stop();
     if (speech.isRecording) void speech.stopRecording().catch(() => {});
+    wake.cancel();
     setAsked('');
     setAnswer('D’accord, j’arrête.');
-  }, [speech, stop]);
+  }, [speech, stop, wake]);
 
   const pressOrb = useCallback(async () => {
+    if (wake.ready) {
+      // The microphone is already open: use it instead of a second one.
+      if (wake.phase === 'listening') {
+        wake.finish();
+        return;
+      }
+      useTtsStore.getState().stop();
+      setAsked('');
+      setAnswer('');
+      wake.listen();
+      return;
+    }
     if (!speech.isRecording) {
       useTtsStore.getState().stop(); // or it would hear itself
       setAsked('');
@@ -225,20 +259,35 @@ export function JarvisPage() {
     } catch {
       // useSpeech reports the error.
     }
-  }, [speech, ask]);
+  }, [speech, ask, wake]);
 
-  const caption = mode === 'listen' ? 'Touche le noyau quand tu as fini.'
+  const caption = mode === 'listen'
+    ? wake.phase === 'listening' ? 'Parle, je m’arrête quand tu te tais.' : 'Touche le noyau quand tu as fini.'
     : stream.isStreaming && streamed ? streamed
-    : answer || (asked ? `« ${asked} »` : speech.isTranscribing ? '…' : 'Bonjour. Que puis-je faire pour toi ?');
+    : answer || (asked ? `« ${asked} »` : hearing === 'transcribing' ? '…' : 'Bonjour. Que puis-je faire pour toi ?');
   const busy = mode !== 'idle';
-  const canTalk = speech.available && !stream.isStreaming && !speech.isTranscribing;
-  const canAsk = !stream.isStreaming && speech.state === 'idle' && Boolean(selectedModel);
+  const stateLabel = mode !== 'idle' || !settings.wakeWordEnabled || !speech.available ? LABELS[mode]
+    : wake.blocked ? 'Clique sur la page pour réveiller le micro'
+    : wake.ready ? 'Dis « Hey Jarvis »'
+    : 'J’ouvre le micro…';
+  const canTalk = speech.available && !stream.isStreaming && hearing !== 'transcribing';
+  const canAsk = !stream.isStreaming && hearing === 'idle' && Boolean(selectedModel);
 
   return (
     <div className="jarvis" lang="fr">
       <div className="jarvis-inner">
         <header className={`jarvis-top${sidebarOpen ? '' : ' shifted'}`}>
           <h1>Jarvis</h1>
+          <button
+            type="button"
+            className="jarvis-btn"
+            aria-pressed={settings.wakeWordEnabled}
+            disabled={!speech.available}
+            title="Garde le micro ouvert et attend « Hey Jarvis »"
+            onClick={() => updateSettings({ wakeWordEnabled: !settings.wakeWordEnabled })}
+          >
+            {settings.wakeWordEnabled ? 'Hey Jarvis activé' : 'Hey Jarvis coupé'}
+          </button>
           <button
             type="button"
             className="jarvis-btn"
@@ -262,12 +311,12 @@ export function JarvisPage() {
               type="button"
               disabled={!canTalk}
               onClick={() => void pressOrb()}
-              aria-label={speech.isRecording ? 'Arrêter de parler' : 'Parler à Jarvis'}
+              aria-label={mode === 'listen' ? 'Arrêter de parler' : 'Parler à Jarvis'}
               title={speech.available ? undefined : 'Aucune reconnaissance vocale n’est configurée sur le serveur'}
             >
               <JarvisOrb mode={mode} />
             </button>
-            <div className="jarvis-state" style={{ color: COLORS[mode] }} role="status">{LABELS[mode]}</div>
+            <div className="jarvis-state" style={{ color: COLORS[mode] }} role="status">{stateLabel}</div>
             <div className={`jarvis-caption${caption.length > 180 ? ' long' : ''}`}>{caption}</div>
           </div>
           <HomePanel home={home} />

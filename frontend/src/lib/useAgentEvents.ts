@@ -20,9 +20,9 @@ function utf8ToBase64Url(value: string): string {
     .replace(/=+$/, '');
 }
 
-export function buildWsUrl(agentId?: string): string {
+export function buildWsUrl(agentId?: string, path = '/v1/agents/events'): string {
   const base = getBase();
-  const url = new URL('/v1/agents/events', base || window.location.origin);
+  const url = new URL(path, base || window.location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
   if (agentId) url.searchParams.set('agent_id', agentId);
