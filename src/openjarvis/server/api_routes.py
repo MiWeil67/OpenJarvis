@@ -1012,6 +1012,10 @@ async def transcribe_speech(request: Request):
 
     audio_bytes = await audio_file.read()
     language = form.get("language")
+    if not language:
+        # Same setting the terminal voice chat uses; empty means auto-detect.
+        config = getattr(request.app.state, "config", None)
+        language = getattr(getattr(config, "speech", None), "language", "")
     raw_hotwords = form.get("hotwords")
     if raw_hotwords is not None and not isinstance(raw_hotwords, str):
         raise HTTPException(status_code=400, detail="'hotwords' must be text")
